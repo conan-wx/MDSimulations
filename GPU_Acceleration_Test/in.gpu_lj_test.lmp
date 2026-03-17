@@ -1,0 +1,41 @@
+# GPU-accelerated Lennard-Jones test for the official Windows LAMMPS build.
+# This binary uses the GPU package through OpenCL, so an NVIDIA GPU can be used.
+
+units           lj
+dimension       3
+boundary        p p p
+atom_style      atomic
+
+# Use one GPU and switch supported styles to their /gpu variants.
+package         gpu 1 neigh no
+suffix          gpu
+
+variable        n equal 20
+
+lattice         fcc 0.8442
+region          box block 0 ${n} 0 ${n} 0 ${n}
+create_box      1 box
+create_atoms    1 box
+mass            1 1.0
+
+velocity        all create 1.44 87287 loop geom
+
+pair_style      lj/cut 2.5
+pair_coeff      1 1 1.0 1.0 2.5
+
+neighbor        0.3 bin
+neigh_modify    every 1 delay 0 check yes
+
+timestep        0.004
+thermo          100
+thermo_style    custom step atoms temp pe ke etotal press
+
+fix             thermostat all nvt temp 1.44 1.44 1.0
+
+dump            traj all custom 200 dump.gpu_lj id type x y z vx vy vz
+dump_modify     traj sort id
+
+run             2000
+
+write_data      final_gpu_lj.data
+write_dump      all custom final_gpu_lj.dump id type x y z vx vy vz modify sort id

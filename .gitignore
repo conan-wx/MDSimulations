@@ -1,0 +1,26 @@
+# Large binary files - LAMMPS output
+*.lammpstrj
+*.lammpsdump
+*.dump
+*.data
+*.lammps
+log.*
+
+# System files
+.DS_Store
+Thumbs.db
+*.tmp
+
+# Windows
+Desktop.ini
+
+# IDE
+.vscode/
+.idea/
+
+# Images and output
+*.png
+*.pdf
+
+# Output directories
+*_output*/

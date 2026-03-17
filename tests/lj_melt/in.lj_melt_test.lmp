@@ -1,0 +1,36 @@
+# Simple Lennard-Jones melt test for official Windows LAMMPS 29Aug2024_update3
+
+units           lj
+dimension       3
+boundary        p p p
+atom_style      atomic
+
+variable        n equal 10
+
+lattice         fcc 0.8442
+region          box block 0 ${n} 0 ${n} 0 ${n}
+create_box      1 box
+create_atoms    1 box
+mass            1 1.0
+
+velocity        all create 1.44 87287 loop geom
+
+pair_style      lj/cut 2.5
+pair_coeff      1 1 1.0 1.0 2.5
+
+neighbor        0.3 bin
+neigh_modify    delay 0 every 20 check no
+
+timestep        0.005
+thermo          20
+thermo_style    custom step atoms temp pe etotal press
+
+fix             integrate all nve
+
+dump            traj all custom 20 dump.lj id type x y z vx vy vz
+dump_modify     traj sort id
+
+run             100
+
+write_data      final_structure.data
+write_dump      all custom final_structure.dump id type x y z vx vy vz modify sort id

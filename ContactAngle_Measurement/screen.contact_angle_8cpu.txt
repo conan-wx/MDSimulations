@@ -1,0 +1,255 @@
+LAMMPS (29 Aug 2024 - Update 3)
+  using 8 OpenMP thread(s) per MPI task
+Loaded 1 plugins from D:\MDSoftware\LAMMPS\29Aug2024_update3\plugins
+using multi-threaded neighbor list subroutines
+units           metal
+dimension       3
+boundary        p p f
+atom_style      full
+
+neighbor        2.0 bin
+neigh_modify    every 2 delay 10 check yes
+
+# 这里你现在用 1 fs 更稳� fs 也可，但先把润湿问题解决�timestep        0.001
+
+# ---------- 可调参数 ----------
+variable        Lx      equal 120.0
+variable        Ly      equal 120.0
+variable        Lz      equal 180.0
+
+variable        zSlabHi equal 25.0
+variable        zFixHi  equal 8.0
+variable        zBuf    equal 6.0
+variable        zBathLo equal 120.0
+
+variable        Nwater  equal 8000
+
+variable        T_vapor equal 330.0
+variable        T_s0    equal 273.35
+variable        T_s1    equal 300.0
+variable        T_meas  equal 300.0   # 接触角测量温度（�300K�
+# --------- 关键：润湿调参因子（越小越疏水、越不铺展）---------
+# 建议扫：0.60（强亲水�0.40（亲水）/0.30（中等）/0.20（疏水）
+variable        wetfac  equal 0.35
+
+# 预平�100 ps�fs -> 100000步）
+variable        steps_eq    equal 100000
+
+# 冷凝阶段（建议先 1.5ns 形成滴）
+variable        steps_cond  equal 1500000
+
+# 测角松弛（再�0.5ns 让形貌稳定）
+variable        steps_meas  equal 500000
+
+# ---------- 建盒 ----------
+region          box block 0 ${Lx} 0 ${Ly} 0 ${Lz} units box
+region          box block 0 120 0 ${Ly} 0 ${Lz} units box
+region          box block 0 120 0 120 0 ${Lz} units box
+region          box block 0 120 0 120 0 180 units box
+create_box      4 box bond/types 1 angle/types 1 extra/bond/per/atom 2 extra/angle/per/atom 1 extra/special/per/atom 2
+Created orthogonal box = (0 0 0) to (120 120 180)
+  1 by 1 by 1 MPI processor grid
+
+mass            1 15.9994
+mass            2 28.0855
+mass            3 15.9994
+mass            4 1.008
+
+# ---------- �SiO2 slab ----------
+lattice custom 5 a1 0.0 0.5 0.5 a2 0.5 0.0 0.5 a3 0.5 0.5 0.0 basis 0.0 0.0 0.0 basis 0.5 0.5 0.5 basis 0.25 0.25 0.25
+Lattice spacing in x,y,z = 5 5 5
+region          slab block 0 ${Lx} 0 ${Ly} 0 ${zSlabHi} units box
+region          slab block 0 120 0 ${Ly} 0 ${zSlabHi} units box
+region          slab block 0 120 0 120 0 ${zSlabHi} units box
+region          slab block 0 120 0 120 0 25 units box
+create_atoms    1 region slab basis 1 1 basis 2 1 basis 3 2 units box
+Created 36864 atoms
+  using box units in orthogonal box = (0 0 0) to (120 120 180)
+  create_atoms CPU = 0.011 seconds
+
+group           SiO2 type 1 2
+36864 atoms in group SiO2
+
+region          fixlay block 0 ${Lx} 0 ${Ly} 0 ${zFixHi} units box
+region          fixlay block 0 120 0 ${Ly} 0 ${zFixHi} units box
+region          fixlay block 0 120 0 120 0 ${zFixHi} units box
+region          fixlay block 0 120 0 120 0 8 units box
+group           slabFix region fixlay
+12672 atoms in group slabFix
+group           slabFix intersect slabFix SiO2
+12672 atoms in group slabFix
+group           slabThermo subtract SiO2 slabFix
+24192 atoms in group slabThermo
+
+# ---------- 建水（offset -> type 3/4�----------
+molecule        water H2O.txt offset 2 0 0 0 0
+Read molecule template water:
+# Water molecule. SPC/E geometry
+  1 molecules
+  0 fragments
+  3 atoms with max type 4
+  2 bonds with max type 1
+  1 angles with max type 1
+  0 dihedrals with max type 0
+  0 impropers with max type 0
+
+bond_style      harmonic
+angle_style     harmonic
+bond_coeff      1 20.0 1.0
+angle_coeff     1 2.40 109.47
+
+variable        zVlo equal ${zSlabHi}+${zBuf}
+variable        zVlo equal 25+${zBuf}
+variable        zVlo equal 25+6
+variable        zVhi equal ${Lz}-${zBuf}
+variable        zVhi equal 180-${zBuf}
+variable        zVhi equal 180-6
+region          vapor block 0 ${Lx} 0 ${Ly} ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 ${Ly} ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 120 ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 120 31 ${zVhi} units box
+region          vapor block 0 120 0 120 31 174 units box
+create_atoms    0 random ${Nwater} 12345 vapor mol water 5555 overlap 2.0 maxtry 800 units box
+create_atoms    0 random 8000 12345 vapor mol water 5555 overlap 2.0 maxtry 800 units box
+Created 24000 atoms
+  using box units in orthogonal box = (0 0 0) to (120 120 180)
+  create_atoms CPU = 4.781 seconds
+
+group           Ow type 3
+8000 atoms in group Ow
+group           Hw type 4
+16000 atoms in group Hw
+group           h2o type 3 4
+24000 atoms in group h2o
+
+set             group Ow charge -0.8476
+Setting atom values ...
+  8000 settings made for charge
+set             group Hw charge  0.4238
+Setting atom values ...
+  16000 settings made for charge
+special_bonds   lj/coul 0.0 0.0 0.0
+
+# ---------- 势函�----------
+pair_style      hybrid tersoff lj/cut/coul/long 9.0 lj/cut 10.0
+pair_coeff      * * tersoff SiO.tersoff O Si NULL NULL
+Reading tersoff potential file SiO.tersoff with DATE: 2010-08-16
+
+# ��(SPC/E)
+pair_coeff      3 3 lj/cut/coul/long 0.006734 3.166
+pair_coeff      4 4 lj/cut/coul/long 0.0      1.0
+pair_coeff      3 4 lj/cut/coul/long 0.0      1.0
+
+# --------- 关键：水-基底交互（用 wetfac 缩放 ε�--------
+variable        eps13 equal 0.00844*v_wetfac
+variable        eps23 equal 0.01212963*v_wetfac
+
+pair_coeff      1 3 lj/cut            ${eps13}   3.541     # O(slab)-Ow
+pair_coeff      1 3 lj/cut            0.002954   3.541     
+pair_coeff      2 3 lj/cut/coul/long  ${eps23}   3.918     # Si(slab)-Ow
+pair_coeff      2 3 lj/cut/coul/long  0.0042453705   3.918     
+pair_coeff      1 4 lj/cut            0.0        1.0
+pair_coeff      2 4 lj/cut/coul/long  0.0        1.0
+
+kspace_style    pppm 5.0e-4
+kspace_modify   slab 3.0 order 3
+
+# ---------- z 非周期：用反射墙（避�wall/lj126 的“吸水”副作用�----------
+fix             zwall h2o wall/reflect zlo EDGE zhi EDGE
+
+# ---------- 固定层冻�----------
+velocity        slabFix set 0.0 0.0 0.0
+fix             freeze  slabFix setforce 0.0 0.0 0.0
+
+# ---------- 温度监控 ----------
+compute         Tsio2 slabThermo temp
+compute         Th2o  h2o       temp
+
+thermo          2000
+thermo_style    custom step temp c_Tsio2 c_Th2o press pe ke etotal
+
+# ---------- SHAKE 刚性水 ----------
+fix             shak  h2o shake 0.0001 20 0 b 1 a 1
+Finding SHAKE clusters ...
+       0 = # of size 2 clusters
+       0 = # of size 3 clusters
+       0 = # of size 4 clusters
+    8000 = # of frozen angles
+  find clusters CPU = 0.004 seconds
+
+# ========== Stage A：预平衡�00 ps�=========
+velocity        slabThermo create ${T_s0}   24680 mom yes rot yes dist gaussian
+velocity        slabThermo create 273.35   24680 mom yes rot yes dist gaussian
+velocity        h2o       create ${T_vapor} 13579 mom yes rot yes dist gaussian
+velocity        h2o       create 330 13579 mom yes rot yes dist gaussian
+
+fix             nvt_slab  slabThermo nvt temp ${T_s0} ${T_s0} 0.2
+fix             nvt_slab  slabThermo nvt temp 273.35 ${T_s0} 0.2
+fix             nvt_slab  slabThermo nvt temp 273.35 273.35 0.2
+fix             nvt_h2o   h2o       nvt temp ${T_vapor} ${T_vapor} 0.2
+fix             nvt_h2o   h2o       nvt temp 330 ${T_vapor} 0.2
+fix             nvt_h2o   h2o       nvt temp 330 330 0.2
+fix             mom all momentum 200 linear 1 1 1
+
+dump            eqdump Ow custom 20000 eq_O.lammpstrj id type x y z
+run             ${steps_eq}
+run             100000
+PPPM initialization ...
+  using 12-bit tables for long-range coulomb (src/kspace.cpp:342)
+  G vector (1/distance) = 0.20989836
+  grid = 36 36 120
+  stencil order = 3
+  estimated absolute RMS force accuracy = 0.0083079784
+  estimated relative force accuracy = 0.00057695717
+  using double precision FFTW3
+  3d grid and FFT values/proc = 184041 155520
+WARNING: Using a manybody potential with bonds/angles/dihedrals and special_bond exclusions (src/pair.cpp:243)
+Hybrid pair style last /omp style lj/cut
+Last active /omp style is kspace_style pppm/omp
+Neighbor list info ...
+  update: every = 2 steps, delay = 10 steps, check = yes
+  max neighbors/atom: 2000, page size: 100000
+  master list distance cutoff = 12
+  ghost atom cutoff = 12
+  binsize = 6, bins = 20 20 30
+  5 neighbor lists, perpetual/occasional/extra = 5 0 0
+  (1) pair tersoff, perpetual, skip from (5)
+      attributes: full, newton on, omp
+      pair build: skip/omp
+      stencil: none
+      bin: none
+  (2) pair lj/cut/coul/long, perpetual, skip from (4)
+      attributes: half, newton on, omp
+      pair build: skip/omp
+      stencil: none
+      bin: none
+  (3) pair lj/cut, perpetual, skip from (4)
+      attributes: half, newton on, omp
+      pair build: skip/omp
+      stencil: none
+      bin: none
+  (4) neighbor class addition, perpetual, half/full from (5)
+      attributes: half, newton on, omp
+      pair build: halffull/newton/omp
+      stencil: none
+      bin: none
+  (5) neighbor class addition, perpetual
+      attributes: full, newton on, omp
+      pair build: full/bin/omp
+      stencil: full/bin/3d
+      bin: standard
+Setting up Verlet run ...
+  Unit style    : metal
+  Current step  : 0
+  Time step     : 0.001
+Per MPI rank memory allocation (min/avg/max) = 130.4 | 130.4 | 130.4 Mbytes
+   Step          Temp         c_Tsio2         c_Th2o         Press          PotEng         KinEng         TotEng    
+         0   224.96415      273.35         330           -332771.57     -142130.08      1537.1978     -140592.88    
+      2000   228.44087      249.92142      376.85231     -104075.13     -202029.45      1560.9545     -200468.49    
+      4000   234.35368      289.58865      336.46819     -103995.2      -202643.16      1601.3572     -201041.8     
+      6000   222.29784      267.12022      330.60762     -103927.67     -203021.93      1518.9787     -201502.96    
+      8000   226.45587      278.67858      326.86276     -103972.11     -203149.79      1547.3908     -201602.4     
+     10000   226.96698      275.59994      333.21511     -103932.54     -203246.98      1550.8833     -201696.1     
+     12000   224.61525      270.58144      333.02757     -103967.23     -203366.1       1534.8138     -201831.28    
+     14000   226.69665      277.29607      329.75372     -104010.94     -203383.41      1549.0361     -201834.37    
+     16000   221.75148      269.25046      325.57538     -103976.02     -203460.41      1515.2454     -201945.16    

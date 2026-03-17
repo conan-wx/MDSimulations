@@ -1,0 +1,270 @@
+LAMMPS (29 Aug 2024 - Update 3)
+  using 1 OpenMP thread(s) per MPI task
+Loaded 1 plugins from D:\MDSoftware\LAMMPS\29Aug2024_update3\plugins
+units           metal
+dimension       3
+boundary        p p f
+atom_style      full
+
+package         gpu 1 neigh no
+
+neighbor        2.0 bin
+neigh_modify    every 2 delay 10 check yes
+
+timestep        0.001
+
+# ---------- tunable parameters ----------
+variable        Lx      equal 120.0
+variable        Ly      equal 120.0
+variable        Lz      equal 180.0
+
+variable        zSlabHi equal 25.0
+variable        zFixHi  equal 8.0
+variable        zBuf    equal 6.0
+variable        zBathLo equal 120.0
+
+variable        Nwater  equal 8000
+
+variable        T_vapor equal 330.0
+variable        T_s0    equal 273.35
+variable        T_s1    equal 300.0
+variable        T_meas  equal 300.0
+variable        wetfac  equal 0.35
+
+variable        steps_eq    equal 100000
+variable        steps_cond  equal 1500000
+variable        steps_meas  equal 500000
+
+# ---------- build box ----------
+region          box block 0 ${Lx} 0 ${Ly} 0 ${Lz} units box
+region          box block 0 120 0 ${Ly} 0 ${Lz} units box
+region          box block 0 120 0 120 0 ${Lz} units box
+region          box block 0 120 0 120 0 180 units box
+create_box      4 box bond/types 1 angle/types 1 extra/bond/per/atom 2 extra/angle/per/atom 1 extra/special/per/atom 2
+Created orthogonal box = (0 0 0) to (120 120 180)
+  1 by 1 by 1 MPI processor grid
+
+mass            1 15.9994
+mass            2 28.0855
+mass            3 15.9994
+mass            4 1.008
+
+# ---------- build SiO2 slab ----------
+lattice custom 5 a1 0.0 0.5 0.5 a2 0.5 0.0 0.5 a3 0.5 0.5 0.0 basis 0.0 0.0 0.0 basis 0.5 0.5 0.5 basis 0.25 0.25 0.25
+Lattice spacing in x,y,z = 5 5 5
+region          slab block 0 ${Lx} 0 ${Ly} 0 ${zSlabHi} units box
+region          slab block 0 120 0 ${Ly} 0 ${zSlabHi} units box
+region          slab block 0 120 0 120 0 ${zSlabHi} units box
+region          slab block 0 120 0 120 0 25 units box
+create_atoms    1 region slab basis 1 1 basis 2 1 basis 3 2 units box
+Created 36864 atoms
+  using box units in orthogonal box = (0 0 0) to (120 120 180)
+  create_atoms CPU = 0.010 seconds
+
+group           SiO2 type 1 2
+36864 atoms in group SiO2
+
+region          fixlay block 0 ${Lx} 0 ${Ly} 0 ${zFixHi} units box
+region          fixlay block 0 120 0 ${Ly} 0 ${zFixHi} units box
+region          fixlay block 0 120 0 120 0 ${zFixHi} units box
+region          fixlay block 0 120 0 120 0 8 units box
+group           slabFix region fixlay
+12672 atoms in group slabFix
+group           slabFix intersect slabFix SiO2
+12672 atoms in group slabFix
+group           slabThermo subtract SiO2 slabFix
+24192 atoms in group slabThermo
+
+# ---------- build water ----------
+molecule        water H2O.txt offset 2 0 0 0 0
+Read molecule template water:
+# Water molecule. SPC/E geometry
+  1 molecules
+  0 fragments
+  3 atoms with max type 4
+  2 bonds with max type 1
+  1 angles with max type 1
+  0 dihedrals with max type 0
+  0 impropers with max type 0
+
+bond_style      harmonic
+angle_style     harmonic
+bond_coeff      1 20.0 1.0
+angle_coeff     1 2.40 109.47
+
+variable        zVlo equal ${zSlabHi}+${zBuf}
+variable        zVlo equal 25+${zBuf}
+variable        zVlo equal 25+6
+variable        zVhi equal ${Lz}-${zBuf}
+variable        zVhi equal 180-${zBuf}
+variable        zVhi equal 180-6
+region          vapor block 0 ${Lx} 0 ${Ly} ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 ${Ly} ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 120 ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 120 31 ${zVhi} units box
+region          vapor block 0 120 0 120 31 174 units box
+create_atoms    0 random ${Nwater} 12345 vapor mol water 5555 overlap 2.0 maxtry 800 units box
+create_atoms    0 random 8000 12345 vapor mol water 5555 overlap 2.0 maxtry 800 units box
+Created 24000 atoms
+  using box units in orthogonal box = (0 0 0) to (120 120 180)
+  create_atoms CPU = 4.804 seconds
+
+group           Ow type 3
+8000 atoms in group Ow
+group           Hw type 4
+16000 atoms in group Hw
+group           h2o type 3 4
+24000 atoms in group h2o
+
+set             group Ow charge -0.8476
+Setting atom values ...
+  8000 settings made for charge
+set             group Hw charge  0.4238
+Setting atom values ...
+  16000 settings made for charge
+special_bonds   lj/coul 0.0 0.0 0.0
+
+# ---------- potentials ----------
+pair_style      hybrid tersoff/gpu lj/cut/coul/long/gpu 9.0 lj/cut/gpu 10.0
+pair_coeff      * * tersoff/gpu SiO.tersoff O Si NULL NULL
+Reading tersoff potential file SiO.tersoff with DATE: 2010-08-16
+
+# water-water (SPC/E)
+pair_coeff      3 3 lj/cut/coul/long/gpu 0.006734 3.166
+pair_coeff      4 4 lj/cut/coul/long/gpu 0.0      1.0
+pair_coeff      3 4 lj/cut/coul/long/gpu 0.0      1.0
+
+# substrate-water interaction
+variable        eps13 equal 0.00844*v_wetfac
+variable        eps23 equal 0.01212963*v_wetfac
+
+pair_coeff      1 3 lj/cut/gpu            ${eps13}   3.541
+pair_coeff      1 3 lj/cut/gpu            0.002954   3.541
+pair_coeff      2 3 lj/cut/coul/long/gpu  ${eps23}   3.918
+pair_coeff      2 3 lj/cut/coul/long/gpu  0.0042453705   3.918
+pair_coeff      1 4 lj/cut/gpu            0.0        1.0
+pair_coeff      2 4 lj/cut/coul/long/gpu  0.0        1.0
+
+kspace_style    pppm/gpu 5.0e-4
+kspace_modify   slab 3.0 order 3
+
+# ---------- non-periodic z ----------
+fix             zwall h2o wall/reflect zlo EDGE zhi EDGE
+
+# ---------- frozen substrate layer ----------
+velocity        slabFix set 0.0 0.0 0.0
+fix             freeze  slabFix setforce 0.0 0.0 0.0
+
+# ---------- temperature monitoring ----------
+compute         Tsio2 slabThermo temp
+compute         Th2o  h2o       temp
+
+thermo          2000
+thermo_style    custom step temp c_Tsio2 c_Th2o press pe ke etotal
+
+# ---------- rigid water ----------
+fix             shak  h2o shake 0.0001 20 0 b 1 a 1
+Finding SHAKE clusters ...
+       0 = # of size 2 clusters
+       0 = # of size 3 clusters
+       0 = # of size 4 clusters
+    8000 = # of frozen angles
+  find clusters CPU = 0.004 seconds
+
+# ========== Stage A: equilibration ==========
+velocity        slabThermo create ${T_s0}   24680 mom yes rot yes dist gaussian
+velocity        slabThermo create 273.35   24680 mom yes rot yes dist gaussian
+velocity        h2o       create ${T_vapor} 13579 mom yes rot yes dist gaussian
+velocity        h2o       create 330 13579 mom yes rot yes dist gaussian
+
+fix             nvt_slab  slabThermo nvt temp ${T_s0} ${T_s0} 0.2
+fix             nvt_slab  slabThermo nvt temp 273.35 ${T_s0} 0.2
+fix             nvt_slab  slabThermo nvt temp 273.35 273.35 0.2
+fix             nvt_h2o   h2o       nvt temp ${T_vapor} ${T_vapor} 0.2
+fix             nvt_h2o   h2o       nvt temp 330 ${T_vapor} 0.2
+fix             nvt_h2o   h2o       nvt temp 330 330 0.2
+fix             mom all momentum 200 linear 1 1 1
+
+dump            eqdump Ow custom 20000 eq_O_gpu.lammpstrj id type x y z
+run             ${steps_eq}
+run             100000
+
+CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE
+
+Your simulation uses code contributions which should be cited:
+- GPU package (short-range, long-range and three-body potentials): doi:10.1016/j.cpc.2010.12.021, doi:10.1016/j.cpc.2011.10.012, doi:10.1016/j.cpc.2013.08.002, doi:10.1016/j.commatsci.2014.10.068, doi:10.1016/j.cpc.2016.10.020, doi:10.3233/APC200086
+The log file lists these citations in BibTeX format.
+
+CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE
+
+PPPM initialization ...
+  using 12-bit tables for long-range coulomb (src/kspace.cpp:342)
+  G vector (1/distance) = 0.20989836
+  grid = 36 36 120
+  stencil order = 3
+  estimated absolute RMS force accuracy = 0.0083079784
+  estimated relative force accuracy = 0.00057695717
+  using double precision FFTW3
+  3d grid and FFT values/proc = 184041 155520
+
+--------------------------------------------------------------------------
+- Using acceleration for pppm:
+-  with 1 proc(s) per device.
+-  with 1 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+WARNING: Using a manybody potential with bonds/angles/dihedrals and special_bond exclusions (src/pair.cpp:243)
+
+--------------------------------------------------------------------------
+- Using acceleration for tersoff/gpu:
+-  with 1 proc(s) per device.
+-  with 1 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+WARNING: Communication cutoff 0 is shorter than a bond length based estimate of 3.5. This may lead to errors. (src/comm.cpp:731)
+WARNING: Increasing communication cutoff to 7.6 for GPU pair style (src/GPU/pair_tersoff_gpu.cpp:228)
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut/coul/long:
+-  with 1 proc(s) per device.
+-  with 1 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut:
+-  with 1 proc(s) per device.
+-  with 1 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...

@@ -1,0 +1,710 @@
+LAMMPS (29 Aug 2024 - Update 3)
+  using 6 OpenMP thread(s) per MPI task
+Loaded 1 plugins from D:\MDSoftware\LAMMPS\29Aug2024_update3\plugins
+units           metal
+dimension       3
+boundary        p p f
+atom_style      full
+
+package         gpu 1 neigh no
+
+neighbor        2.0 bin
+neigh_modify    every 2 delay 10 check yes
+
+timestep        0.001
+
+variable        Lx      equal 120.0
+variable        Ly      equal 120.0
+variable        Lz      equal 180.0
+
+variable        zSlabHi equal 25.0
+variable        zFixHi  equal 8.0
+variable        zBuf    equal 6.0
+variable        zBathLo equal 120.0
+
+variable        Nwater  equal 8000
+
+variable        T_vapor equal 330.0
+variable        T_s0    equal 273.35
+variable        T_s1    equal 300.0
+variable        T_meas  equal 300.0
+variable        wetfac  equal 0.35
+
+variable        steps_eq    equal 10
+variable        steps_cond  equal 10
+variable        steps_meas  equal 10
+
+region          box block 0 ${Lx} 0 ${Ly} 0 ${Lz} units box
+region          box block 0 120 0 ${Ly} 0 ${Lz} units box
+region          box block 0 120 0 120 0 ${Lz} units box
+region          box block 0 120 0 120 0 180 units box
+create_box      4 box bond/types 1 angle/types 1 extra/bond/per/atom 2 extra/angle/per/atom 1 extra/special/per/atom 2
+Created orthogonal box = (0 0 0) to (120 120 180)
+  1 by 1 by 1 MPI processor grid
+
+mass            1 15.9994
+mass            2 28.0855
+mass            3 15.9994
+mass            4 1.008
+
+lattice custom 5 a1 0.0 0.5 0.5 a2 0.5 0.0 0.5 a3 0.5 0.5 0.0 basis 0.0 0.0 0.0 basis 0.5 0.5 0.5 basis 0.25 0.25 0.25
+Lattice spacing in x,y,z = 5 5 5
+region          slab block 0 ${Lx} 0 ${Ly} 0 ${zSlabHi} units box
+region          slab block 0 120 0 ${Ly} 0 ${zSlabHi} units box
+region          slab block 0 120 0 120 0 ${zSlabHi} units box
+region          slab block 0 120 0 120 0 25 units box
+create_atoms    1 region slab basis 1 1 basis 2 1 basis 3 2 units box
+Created 36864 atoms
+  using box units in orthogonal box = (0 0 0) to (120 120 180)
+  create_atoms CPU = 0.010 seconds
+
+group           SiO2 type 1 2
+36864 atoms in group SiO2
+
+region          fixlay block 0 ${Lx} 0 ${Ly} 0 ${zFixHi} units box
+region          fixlay block 0 120 0 ${Ly} 0 ${zFixHi} units box
+region          fixlay block 0 120 0 120 0 ${zFixHi} units box
+region          fixlay block 0 120 0 120 0 8 units box
+group           slabFix region fixlay
+12672 atoms in group slabFix
+group           slabFix intersect slabFix SiO2
+12672 atoms in group slabFix
+group           slabThermo subtract SiO2 slabFix
+24192 atoms in group slabThermo
+
+molecule        water H2O.txt offset 2 0 0 0 0
+Read molecule template water:
+# Water molecule. SPC/E geometry
+  1 molecules
+  0 fragments
+  3 atoms with max type 4
+  2 bonds with max type 1
+  1 angles with max type 1
+  0 dihedrals with max type 0
+  0 impropers with max type 0
+
+bond_style      harmonic
+angle_style     harmonic
+bond_coeff      1 20.0 1.0
+angle_coeff     1 2.40 109.47
+
+variable        zVlo equal ${zSlabHi}+${zBuf}
+variable        zVlo equal 25+${zBuf}
+variable        zVlo equal 25+6
+variable        zVhi equal ${Lz}-${zBuf}
+variable        zVhi equal 180-${zBuf}
+variable        zVhi equal 180-6
+region          vapor block 0 ${Lx} 0 ${Ly} ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 ${Ly} ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 120 ${zVlo} ${zVhi} units box
+region          vapor block 0 120 0 120 31 ${zVhi} units box
+region          vapor block 0 120 0 120 31 174 units box
+create_atoms    0 random ${Nwater} 12345 vapor mol water 5555 overlap 2.0 maxtry 800 units box
+create_atoms    0 random 8000 12345 vapor mol water 5555 overlap 2.0 maxtry 800 units box
+Created 24000 atoms
+  using box units in orthogonal box = (0 0 0) to (120 120 180)
+  create_atoms CPU = 4.937 seconds
+
+group           Ow type 3
+8000 atoms in group Ow
+group           Hw type 4
+16000 atoms in group Hw
+group           h2o type 3 4
+24000 atoms in group h2o
+
+set             group Ow charge -0.8476
+Setting atom values ...
+  8000 settings made for charge
+set             group Hw charge  0.4238
+Setting atom values ...
+  16000 settings made for charge
+special_bonds   lj/coul 0.0 0.0 0.0
+
+pair_style      hybrid tersoff/gpu lj/cut/coul/long/gpu 9.0 lj/cut/gpu 10.0
+pair_coeff      * * tersoff/gpu SiO.tersoff O Si NULL NULL
+Reading tersoff potential file SiO.tersoff with DATE: 2010-08-16
+pair_coeff      3 3 lj/cut/coul/long/gpu 0.006734 3.166
+pair_coeff      4 4 lj/cut/coul/long/gpu 0.0      1.0
+pair_coeff      3 4 lj/cut/coul/long/gpu 0.0      1.0
+
+variable        eps13 equal 0.00844*v_wetfac
+variable        eps23 equal 0.01212963*v_wetfac
+
+pair_coeff      1 3 lj/cut/gpu            ${eps13}   3.541
+pair_coeff      1 3 lj/cut/gpu            0.002954   3.541
+pair_coeff      2 3 lj/cut/coul/long/gpu  ${eps23}   3.918
+pair_coeff      2 3 lj/cut/coul/long/gpu  0.0042453705   3.918
+pair_coeff      1 4 lj/cut/gpu            0.0        1.0
+pair_coeff      2 4 lj/cut/coul/long/gpu  0.0        1.0
+
+kspace_style    pppm/gpu 5.0e-4
+kspace_modify   slab 3.0 order 3
+
+fix             zwall h2o wall/reflect zlo EDGE zhi EDGE
+velocity        slabFix set 0.0 0.0 0.0
+fix             freeze  slabFix setforce 0.0 0.0 0.0
+
+compute         Tsio2 slabThermo temp
+compute         Th2o  h2o       temp
+
+thermo          10
+thermo_style    custom step temp c_Tsio2 c_Th2o press pe ke etotal
+
+fix             shak  h2o shake 0.0001 20 0 b 1 a 1
+Finding SHAKE clusters ...
+       0 = # of size 2 clusters
+       0 = # of size 3 clusters
+       0 = # of size 4 clusters
+    8000 = # of frozen angles
+  find clusters CPU = 0.003 seconds
+
+velocity        slabThermo create ${T_s0}   24680 mom yes rot yes dist gaussian
+velocity        slabThermo create 273.35   24680 mom yes rot yes dist gaussian
+velocity        h2o       create ${T_vapor} 13579 mom yes rot yes dist gaussian
+velocity        h2o       create 330 13579 mom yes rot yes dist gaussian
+
+fix             nvt_slab  slabThermo nvt temp ${T_s0} ${T_s0} 0.2
+fix             nvt_slab  slabThermo nvt temp 273.35 ${T_s0} 0.2
+fix             nvt_slab  slabThermo nvt temp 273.35 273.35 0.2
+fix             nvt_h2o   h2o       nvt temp ${T_vapor} ${T_vapor} 0.2
+fix             nvt_h2o   h2o       nvt temp 330 ${T_vapor} 0.2
+fix             nvt_h2o   h2o       nvt temp 330 330 0.2
+fix             mom all momentum 200 linear 1 1 1
+
+run             ${steps_eq}
+run             10
+
+CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE
+
+Your simulation uses code contributions which should be cited:
+- GPU package (short-range, long-range and three-body potentials): doi:10.1016/j.cpc.2010.12.021, doi:10.1016/j.cpc.2011.10.012, doi:10.1016/j.cpc.2013.08.002, doi:10.1016/j.commatsci.2014.10.068, doi:10.1016/j.cpc.2016.10.020, doi:10.3233/APC200086
+The log file lists these citations in BibTeX format.
+
+CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE
+
+PPPM initialization ...
+  using 12-bit tables for long-range coulomb (src/kspace.cpp:342)
+  G vector (1/distance) = 0.20989836
+  grid = 36 36 120
+  stencil order = 3
+  estimated absolute RMS force accuracy = 0.0083079784
+  estimated relative force accuracy = 0.00057695717
+  using double precision FFTW3
+  3d grid and FFT values/proc = 184041 155520
+
+--------------------------------------------------------------------------
+- Using acceleration for pppm:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+WARNING: Using a manybody potential with bonds/angles/dihedrals and special_bond exclusions (src/pair.cpp:243)
+
+--------------------------------------------------------------------------
+- Using acceleration for tersoff/gpu:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+WARNING: Communication cutoff 0 is shorter than a bond length based estimate of 3.5. This may lead to errors. (src/comm.cpp:731)
+WARNING: Increasing communication cutoff to 7.6 for GPU pair style (src/GPU/pair_tersoff_gpu.cpp:228)
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut/coul/long:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+Neighbor list info ...
+  update: every = 2 steps, delay = 10 steps, check = yes
+  max neighbors/atom: 2000, page size: 100000
+  master list distance cutoff = 12
+  ghost atom cutoff = 12
+  binsize = 6, bins = 20 20 30
+  5 neighbor lists, perpetual/occasional/extra = 5 0 0
+  (1) pair tersoff/gpu, perpetual, skip from (5)
+      attributes: full, newton on, ghost
+      pair build: skip/ghost
+      stencil: none
+      bin: none
+  (2) pair lj/cut/coul/long/gpu, perpetual, skip from (4)
+      attributes: full, newton on
+      pair build: skip
+      stencil: none
+      bin: none
+  (3) pair lj/cut/gpu, perpetual, skip from (4)
+      attributes: full, newton on
+      pair build: skip
+      stencil: none
+      bin: none
+  (4) neighbor class addition, perpetual
+      attributes: full, newton on
+      pair build: full/bin
+      stencil: full/bin/3d
+      bin: standard
+  (5) neighbor class addition, perpetual
+      attributes: full, newton on, ghost
+      pair build: full/bin/ghost
+      stencil: full/ghost/bin/3d
+      bin: standard
+Setting up Verlet run ...
+  Unit style    : metal
+  Current step  : 0
+  Time step     : 0.001
+WARNING: Communication cutoff adjusted to 12 (src/comm.cpp:740)
+Per MPI rank memory allocation (min/avg/max) = 143.9 | 143.9 | 143.9 Mbytes
+   Step          Temp         c_Tsio2         c_Th2o         Press          PotEng         KinEng         TotEng    
+         0   224.96415      273.35         330            424.23404     -142129.93      1537.1978     -140592.73    
+        10   1136.1622      2265.6326      328.33444      2982.3048     -148610.06      7763.486      -140846.58    
+Loop time of 0.134751 on 6 procs for 10 steps with 60864 atoms
+
+Performance: 6.412 ns/day, 3.743 hours/ns, 74.211 timesteps/s, 4.517 Matom-step/s
+81.2% CPU use with 1 MPI tasks x 6 OpenMP threads
+
+MPI task timing breakdown:
+Section |  min time  |  avg time  |  max time  |%varavg| %total
+---------------------------------------------------------------
+Pair    | 0.020578   | 0.020578   | 0.020578   |   0.0 | 15.27
+Bond    | 1.3e-05    | 1.3e-05    | 1.3e-05    |   0.0 |  0.01
+Kspace  | 0.099838   | 0.099838   | 0.099838   |   0.0 | 74.09
+Neigh   | 0          | 0          | 0          |   0.0 |  0.00
+Comm    | 0.00129    | 0.00129    | 0.00129    |   0.0 |  0.96
+Output  | 0.00022    | 0.00022    | 0.00022    |   0.0 |  0.16
+Modify  | 0.012201   | 0.012201   | 0.012201   |   0.0 |  9.05
+Other   |            | 0.000611   |            |       |  0.45
+
+Nlocal:          60864 ave       60864 max       60864 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Nghost:          26252 ave       26252 max       26252 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Neighs:              0 ave           0 max           0 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+
+Total # of neighbors = 0
+Ave neighs/atom = 0
+Ave special neighs/atom = 0.78864353
+Neighbor list builds = 0
+Dangerous builds = 0
+unfix           nvt_h2o
+
+unfix           nvt_slab
+fix             heat_slab slabThermo nvt temp ${T_s0} ${T_s1} 0.2
+fix             heat_slab slabThermo nvt temp 273.35 ${T_s1} 0.2
+fix             heat_slab slabThermo nvt temp 273.35 300 0.2
+fix             nve_h2o   h2o nve
+
+region          bath block 0 ${Lx} 0 ${Ly} ${zBathLo} ${Lz} units box
+region          bath block 0 120 0 ${Ly} ${zBathLo} ${Lz} units box
+region          bath block 0 120 0 120 ${zBathLo} ${Lz} units box
+region          bath block 0 120 0 120 120 ${Lz} units box
+region          bath block 0 120 0 120 120 180 units box
+group           h2o_bath dynamic h2o region bath every 200
+dynamic group h2o_bath defined
+fix             bathT h2o_bath langevin ${T_vapor} ${T_vapor} 0.4 777777 zero yes
+fix             bathT h2o_bath langevin 330 ${T_vapor} 0.4 777777 zero yes
+fix             bathT h2o_bath langevin 330 330 0.4 777777 zero yes
+
+run             ${steps_cond}
+run             10
+PPPM initialization ...
+  using 12-bit tables for long-range coulomb (src/kspace.cpp:342)
+  G vector (1/distance) = 0.20989836
+  grid = 36 36 120
+  stencil order = 3
+  estimated absolute RMS force accuracy = 0.0083079784
+  estimated relative force accuracy = 0.00057695717
+  using double precision FFTW3
+  3d grid and FFT values/proc = 184041 155520
+
+
+---------------------------------------------------------------------
+    Device Time Info (average) for kspace: 
+---------------------------------------------------------------------
+Data Out:        0.0025 s.
+Data In:         0.0092 s.
+Kernel (map):    0.0012 s.
+Kernel (rho):    0.0037 s.
+Force interp:    0.0004 s.
+Total rho:       0.0074 s.
+Total interp:    0.0096 s.
+Force copy:      0.0019 s.
+Total:           0.0190 s.
+CPU Poisson:     0.0995 s.
+CPU Data Cast:   0.0000 s.
+CPU Idle Time:   0.0000 s.
+Max Mem / Proc:  64.81 MB.
+---------------------------------------------------------------------
+
+
+--------------------------------------------------------------------------
+- Using acceleration for pppm:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+WARNING: Using a manybody potential with bonds/angles/dihedrals and special_bond exclusions (src/pair.cpp:243)
+
+--------------------------------------------------------------------------
+- Using acceleration for tersoff/gpu:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut/coul/long:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+Setting up Verlet run ...
+  Unit style    : metal
+  Current step  : 10
+  Time step     : 0.001
+WARNING: Communication cutoff adjusted to 12 (src/comm.cpp:740)
+Per MPI rank memory allocation (min/avg/max) = 144.2 | 144.2 | 144.2 Mbytes
+   Step          Temp         c_Tsio2         c_Th2o         Press          PotEng         KinEng         TotEng    
+        10   1136.1622      2265.6326      328.33444      2982.3095     -148610.06      7763.486      -140846.58    
+        20   3611.4487      7616.6109      416.18722      9808.0126     -165872.44      24677.315     -141195.12    
+Loop time of 0.566021 on 6 procs for 10 steps with 60864 atoms
+
+Performance: 1.526 ns/day, 15.723 hours/ns, 17.667 timesteps/s, 1.075 Matom-step/s
+88.3% CPU use with 1 MPI tasks x 6 OpenMP threads
+
+MPI task timing breakdown:
+Section |  min time  |  avg time  |  max time  |%varavg| %total
+---------------------------------------------------------------
+Pair    | 0.029357   | 0.029357   | 0.029357   |   0.0 |  5.19
+Bond    | 1e-05      | 1e-05      | 1e-05      |   0.0 |  0.00
+Kspace  | 0.099203   | 0.099203   | 0.099203   |   0.0 | 17.53
+Neigh   | 0.42007    | 0.42007    | 0.42007    |   0.0 | 74.21
+Comm    | 0.002001   | 0.002001   | 0.002001   |   0.0 |  0.35
+Output  | 0.000274   | 0.000274   | 0.000274   |   0.0 |  0.05
+Modify  | 0.014274   | 0.014274   | 0.014274   |   0.0 |  2.52
+Other   |            | 0.000836   |            |       |  0.15
+
+Nlocal:          60864 ave       60864 max       60864 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Nghost:          26256 ave       26256 max       26256 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Neighs:              0 ave           0 max           0 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+
+Total # of neighbors = 0
+Ave neighs/atom = 0
+Ave special neighs/atom = 0.78864353
+Neighbor list builds = 1
+Dangerous builds = 1
+
+unfix           bathT
+unfix           nve_h2o
+fix             nvt_h2o2  h2o nvt temp ${T_meas} ${T_meas} 0.2
+fix             nvt_h2o2  h2o nvt temp 300 ${T_meas} 0.2
+fix             nvt_h2o2  h2o nvt temp 300 300 0.2
+unfix           heat_slab
+fix             nvt_slab2 slabThermo nvt temp ${T_meas} ${T_meas} 0.2
+fix             nvt_slab2 slabThermo nvt temp 300 ${T_meas} 0.2
+fix             nvt_slab2 slabThermo nvt temp 300 300 0.2
+
+run             ${steps_meas}
+run             10
+PPPM initialization ...
+  using 12-bit tables for long-range coulomb (src/kspace.cpp:342)
+  G vector (1/distance) = 0.20989836
+  grid = 36 36 120
+  stencil order = 3
+  estimated absolute RMS force accuracy = 0.0083079784
+  estimated relative force accuracy = 0.00057695717
+  using double precision FFTW3
+  3d grid and FFT values/proc = 184041 155520
+
+
+---------------------------------------------------------------------
+    Device Time Info (average) for kspace: 
+---------------------------------------------------------------------
+Data Out:        0.0017 s.
+Data In:         0.0394 s.
+Kernel (map):    0.0013 s.
+Kernel (rho):    0.0029 s.
+Force interp:    0.0005 s.
+Total rho:       0.0059 s.
+Total interp:    0.0399 s.
+Force copy:      0.0019 s.
+Total:           0.0477 s.
+CPU Poisson:     0.0991 s.
+CPU Data Cast:   0.0000 s.
+CPU Idle Time:   0.0000 s.
+Max Mem / Proc:  62.98 MB.
+---------------------------------------------------------------------
+
+
+--------------------------------------------------------------------------
+- Using acceleration for pppm:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+WARNING: Using a manybody potential with bonds/angles/dihedrals and special_bond exclusions (src/pair.cpp:243)
+
+--------------------------------------------------------------------------
+- Using acceleration for tersoff/gpu:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut/coul/long:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+Setting up Verlet run ...
+  Unit style    : metal
+  Current step  : 20
+  Time step     : 0.001
+WARNING: Communication cutoff adjusted to 12 (src/comm.cpp:740)
+Per MPI rank memory allocation (min/avg/max) = 144.6 | 144.6 | 144.6 Mbytes
+   Step          Temp         c_Tsio2         c_Th2o         Press          PotEng         KinEng         TotEng    
+        20   3611.4487      7616.6109      416.18722      9811.3513     -165872.44      24677.315     -141195.12    
+        30   4649.7098      9859.5897      455.29566      12672.872     -173863.23      31771.835     -142091.39    
+Loop time of 0.578817 on 6 procs for 10 steps with 60864 atoms
+
+Performance: 1.493 ns/day, 16.078 hours/ns, 17.277 timesteps/s, 1.052 Matom-step/s
+97.2% CPU use with 1 MPI tasks x 6 OpenMP threads
+
+MPI task timing breakdown:
+Section |  min time  |  avg time  |  max time  |%varavg| %total
+---------------------------------------------------------------
+Pair    | 0.029662   | 0.029662   | 0.029662   |   0.0 |  5.12
+Bond    | 1e-05      | 1e-05      | 1e-05      |   0.0 |  0.00
+Kspace  | 0.0983     | 0.0983     | 0.0983     |   0.0 | 16.98
+Neigh   | 0.43441    | 0.43441    | 0.43441    |   0.0 | 75.05
+Comm    | 0.002169   | 0.002169   | 0.002169   |   0.0 |  0.37
+Output  | 0.000224   | 0.000224   | 0.000224   |   0.0 |  0.04
+Modify  | 0.01328    | 0.01328    | 0.01328    |   0.0 |  2.29
+Other   |            | 0.000765   |            |       |  0.13
+
+Nlocal:          60864 ave       60864 max       60864 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Nghost:          26368 ave       26368 max       26368 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Neighs:              0 ave           0 max           0 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+
+Total # of neighbors = 0
+Ave neighs/atom = 0
+Ave special neighs/atom = 0.78864353
+Neighbor list builds = 1
+Dangerous builds = 1
+
+write_data      final_fast_condense_meas_gpu_smoketest.data
+System init for write_data ...
+PPPM initialization ...
+  using 12-bit tables for long-range coulomb (src/kspace.cpp:342)
+  G vector (1/distance) = 0.20989836
+  grid = 36 36 120
+  stencil order = 3
+  estimated absolute RMS force accuracy = 0.0083079784
+  estimated relative force accuracy = 0.00057695717
+  using double precision FFTW3
+  3d grid and FFT values/proc = 184041 155520
+
+
+---------------------------------------------------------------------
+    Device Time Info (average) for kspace: 
+---------------------------------------------------------------------
+Data Out:        0.0024 s.
+Data In:         0.0084 s.
+Kernel (map):    0.0013 s.
+Kernel (rho):    0.0030 s.
+Force interp:    0.0004 s.
+Total rho:       0.0068 s.
+Total interp:    0.0088 s.
+Force copy:      0.0019 s.
+Total:           0.0175 s.
+CPU Poisson:     0.0983 s.
+CPU Data Cast:   0.0000 s.
+CPU Idle Time:   0.0000 s.
+Max Mem / Proc:  62.98 MB.
+---------------------------------------------------------------------
+
+
+--------------------------------------------------------------------------
+- Using acceleration for pppm:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+WARNING: Using a manybody potential with bonds/angles/dihedrals and special_bond exclusions (src/pair.cpp:243)
+
+--------------------------------------------------------------------------
+- Using acceleration for tersoff/gpu:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut/coul/long:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+
+--------------------------------------------------------------------------
+- Using acceleration for lj/cut:
+-  with 1 proc(s) per device.
+-  with 6 thread(s) per proc.
+-  with OpenCL Parameters for: NVIDIA_GPU (203)
+-  Horizontal vector operations: ENABLED
+-  Shared memory system: No
+--------------------------------------------------------------------------
+Device 0: NVIDIA GeForce RTX 5060, 30 CUs, 8 GB, 2.5 GHZ (Mixed Precision)
+--------------------------------------------------------------------------
+
+Initializing Device and compiling on process 0...Done.
+Initializing Device 0 on core 0...Done.
+
+Total wall time: 0:00:07
